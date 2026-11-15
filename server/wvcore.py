@@ -5,7 +5,7 @@ from collections import Counter, defaultdict
 from itertools import combinations
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SCHEMA = json.load(open(os.path.join(HERE, "schema.json"), encoding="utf-8"))
+SCHEMA = json.load(open(os.environ.get("WV_SCHEMA") or os.path.join(HERE, "schema.json"), encoding="utf-8"))   # WV_SCHEMA: alternate schema file (WCID annotation handoff)
 FIELD_OPTS = {f["name"]: f["options"] for f in SCHEMA["fields"]}   # current fields (v1.0 + v1.1): used for new-event validation
 # Schema v6+ retired fields: kept only so historical events can be read. New writes are rejected; fold/export/filter ignore them.
 RETIRED_FIELDS = [f["name"] for f in SCHEMA.get("retired_fields", [])]

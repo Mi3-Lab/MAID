@@ -41,6 +41,21 @@ for d in (DB_PATH.parent, CACHE_DIR, EXPORT_DIR): d.mkdir(parents=True, exist_ok
 
 CONTRIB = Path(os.environ.get("WV_CONTRIBUTED", ROOT / "data" / "contributed.csv"))   # v1.1: own open-licensed images (scripts/import_contributed.py)
 CANDIDATES = wvcore.load_candidates(CANDS)
+# WCID handoff mode: WV_TASK_LIST = CSV with an image_id column (queue, in file order); WV_PREFILL = CSV with image_id + one column per
+# field (+ <field>_source); its non-blank values are shown as the batch "context" (existing human / consensus labels). Neither is ever
+# written as an event. Unset = normal assignment.
+TASK_LIST = os.environ.get("WV_TASK_LIST", "").strip()
+PREFILL = os.environ.get("WV_PREFILL", "").strip()
+def _read_csv(p):
+    with open(p, encoding="utf-8-sig", newline="") as fh: return list(csv.DictReader(fh))
+TASK_IDS = [r["image_id"].strip() for r in _read_csv(TASK_LIST) if r.get("image_id", "").strip()] if TASK_LIST else []
+PREFILL_CTX = {}
+if PREFILL:
+    for _r in _read_csv(PREFILL):
+        _c = {k: _r[k] for k in _r if not k.endswith("_source") and k not in ("image_id", "group_id", "split", "devin_notes", "disagree_with_existing") and (_r.get(k) or "") != "" and _r.get(k + "_source", "x") != ""}
+        if "face_blur_missed" in _c: _c["face_blur_missed"] = _c["face_blur_missed"].strip().lower() == "true"   # typed like event values
+        if "bbox" in _c: _c["bbox"] = json.loads(_c["bbox"])
+        PREFILL_CTX[_r["image_id"]] = _c
 _CONTRIB_SIG = [None]
 def refresh_candidates():
     """Merge data/contributed.csv into CANDIDATES (in place) whenever it changes, so imported images need no restart.
@@ -73,7 +88,8 @@ def removal_decisions():
     return _BLOCK["dec"]
 def blocked():
     """Blocklist files minus images a human restored in the Removed review (latest decision wins)."""
-    removal_decisions(); return _BLOCK["eff"]
+    removal_decisions()
+    return _BLOCK["eff"] - set(TASK_IDS) if TASK_IDS else _BLOCK["eff"]   # WCID handoff: the 496 task images were human-cleared; the model child/stroller blocklist must not hide them
 LOCK = threading.Lock()
 BACKOFF = {}  # host -> unix time until which the image proxy will not contact it (after a 429)
 
@@ -365,6 +381,15 @@ def assign(annotator: str, n: int = Query(30, ge=1, le=200)):
     if not ann or ann != annotator: raise HTTPException(400, "annotator must be a slug (lowercase, a-z0-9._-)")
     if not images_ready(): raise HTTPException(503, "server is still downloading images; try again in a minute")
     maxn = wvcore.SCHEMA["max_annotators_per_image"]; base = wvcore.SCHEMA["annotators_per_image"]
+    if TASK_IDS:   # WCID handoff: serve the task list (not yet done by this annotator), in file order, regardless of consensus status
+        with LOCK, db() as c: st = statuses(c)
+        out = [i for i in TASK_IDS if i in CANDIDATES and ann not in st.get(i, {}).get("done", [])]
+        metas = []
+        for i in out[:n]:
+            m = image_meta(i)
+            if PREFILL_CTX.get(i): m["context"] = dict(PREFILL_CTX[i])
+            metas.append(m)
+        return {"annotator": ann, "images": metas, "task_total": len(TASK_IDS), "task_remaining": len(out), "task_unknown_ids": [i for i in TASK_IDS if i not in CANDIDATES]}
     with LOCK, db() as c:
         st = statuses(c)
         asg = {}

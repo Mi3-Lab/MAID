@@ -52,3 +52,10 @@ hf_cache/
 *.bmp
 *.tif
 *.tiff
+
+# WCID handoff: private files, never commit
+annotator_config/wcid_prefill.csv
+wcid_496_annotations_*.csv
+changes_report.csv
+notes.csv
+annotations/events/devin-wcid.jsonl

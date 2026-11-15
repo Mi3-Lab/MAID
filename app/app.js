@@ -122,7 +122,8 @@ async function emit(field, value, image_id) {
   image_id ||= cur().image_id;
   const existing = resolvedVal(image_id, field);
   // append-only correction when a saved value already exists (any annotator), or when opened via Go-to
-  const useCorr = !!S.editAny || (existing !== undefined && existing !== null);
+  // handoff mode (schema.handoff_mode): always a plain label under this annotator, never a global correction of someone else's value
+  const useCorr = !S.schema.handoff_mode && (!!S.editAny || (existing !== undefined && existing !== null));
   let extra = useCorr ? {} : prov(image_id, field);
   if (useCorr) {
     const prev = resolvedVal(image_id, field), who = resolvedWho(image_id, field);
@@ -402,13 +403,13 @@ async function confirmAll() {   // review mode: accept every remaining suggestio
   if (risks.length && !val(id, 'exclude') && S.armed !== id) { S.armed = id; render(); return; }   // screening flag: 2nd press needed
   S.armed = null;
   if (!val(id, 'exclude')) {
-    if (!hasVal(val(id, 'device_use_case'))) {
+    if (S.schema.fields.some(f => f.name === 'device_use_case') && !hasVal(val(id, 'device_use_case'))) {
       const FLs = FL(im); S.row = Math.max(0, FLs.findIndex(f => f.name === 'device_use_case')); S.attrMsg = id;
       render();
       $('hist').textContent = 'Device use case is required on new saves (Specialized / Standard / Unknown).';
       return;
     }
-    for (const f of v10rows()) { const s = canon(f, A.suggestions?.[f]?.value); if (val(id, f) === undefined && s != null) await emit(f, s); }
+    if (!S.schema.handoff_mode) for (const f of v10rows()) { const s = canon(f, A.suggestions?.[f]?.value); if (val(id, f) === undefined && s != null) await emit(f, s); }
     if (val(id, 'face_blur_missed') === undefined && missSug(im)) await emit('face_blur_missed', true);
   }
   if (val(id, 'exclude') === undefined) await emit('exclude', '');
@@ -433,13 +434,13 @@ async function done() {
   if (S.mode === 'review' && S.auto[cur()?.image_id]) return confirmAll();
   const im = cur(); if (!im) return; const id = im.image_id;
   if (!val(id, 'exclude')) {
-    if (!hasVal(val(id, 'device_use_case'))) {
+    if (S.schema.fields.some(f => f.name === 'device_use_case') && !hasVal(val(id, 'device_use_case'))) {
       const FLs = FL(im); S.row = Math.max(0, FLs.findIndex(f => f.name === 'device_use_case')); S.attrMsg = id;
       render();
       $('hist').textContent = 'Device use case is required on new saves (Specialized / Standard / Unknown).';
       return;
     }
-    for (const f of v10rows()) { const s = suggestion(im, f); if (val(id, f) === undefined && s != null) await emit(f, s); }
+    if (!S.schema.handoff_mode) for (const f of v10rows()) { const s = suggestion(im, f); if (val(id, f) === undefined && s != null) await emit(f, s); }   // handoff: never save model suggestions as labels
   }
   if (val(id, 'exclude') === undefined) await emit('exclude', '');
   await emit('_status', 'done');
